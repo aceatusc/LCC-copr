@@ -3,6 +3,7 @@ Copr Frontend helper classes, functions, methods, constants, etc.
 """
 
 import math
+import os
 import random
 import string
 import json
@@ -910,3 +911,67 @@ def being_server_admin(user, copr):
         return False
 
     return True
+
+
+def save_uploaded_file(file_storage, destination_path):
+    """
+    Optimized file save that uses os.rename() when possible for zero-copy moves.
+
+    This function attempts to use os.rename() instead of copying when the source
+    and destination are on the same filesystem. This is much faster for large files
+    and avoids client timeouts during uploads.
+
+    With the custom StorageRequest class, uploaded files are stored directly in
+    STORAGE_DIR using NamedTemporaryFile, allowing us to use os.rename() for
+    instant moves instead of expensive copies.
+
+    :param file_storage: Werkzeug FileStorage object containing the uploaded file
+    :param destination_path: Path where the file should be saved
+    :raises OSError: If the file cannot be saved
+    """
+    # Check if the FileStorage has a stream with a name (file-like object)
+    # This works when using NamedTemporaryFile (via our custom StorageRequest)
+    source_path = None
+    try:
+        if hasattr(file_storage, 'stream'):
+            stream = file_storage.stream
+            # Check if stream has a name attribute (NamedTemporaryFile has this)
+            if hasattr(stream, 'name'):
+                source_path = stream.name
+    except (AttributeError, IOError):
+        pass
+
+    # If we have a source path, try to use os.rename() for zero-copy move
+    if source_path and os.path.exists(source_path):
+        try:
+            # Check if source and destination are on the same filesystem
+            source_stat = os.stat(source_path)
+            dest_dir = os.path.dirname(destination_path)
+            
+            # Ensure destination directory exists
+            os.makedirs(dest_dir, mode=0o755, exist_ok=True)
+            
+            # Check if destination directory exists and get its stat
+            if os.path.exists(dest_dir):
+                dest_stat = os.stat(dest_dir)
+                
+                # If both are on the same filesystem (same st_dev), use rename
+                if source_stat.st_dev == dest_stat.st_dev:
+                    # Close the file if it's still open
+                    try:
+                        if hasattr(file_storage.stream, 'close'):
+                            file_storage.stream.close()
+                        elif hasattr(file_storage, 'close'):
+                            file_storage.close()
+                    except (OSError, IOError, AttributeError):
+                        pass
+                    
+                    # Use rename for zero-copy move
+                    os.rename(source_path, destination_path)
+                    return
+        except (OSError, IOError, AttributeError):
+            # If anything goes wrong, fall back to the default save method
+            pass
+
+    # Fall back to the default save method (copy)
+    file_storage.save(destination_path)

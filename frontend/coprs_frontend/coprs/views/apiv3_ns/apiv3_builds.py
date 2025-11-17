@@ -12,6 +12,7 @@ from coprs.views.misc import api_login_required
 from coprs.views.apiv3_ns import apiv3_ns
 from coprs.logic.complex_logic import ComplexLogic
 from coprs.logic.builds_logic import BuildsLogic
+from coprs.helpers import save_uploaded_file
 
 from . import (
     get_copr,
@@ -188,7 +189,7 @@ def create_from_upload():
     def create_new_build(options):
         return BuildsLogic.create_new_from_upload(
             flask.g.user, copr,
-            f_uploader=lambda path: form.pkgs.data.save(path),
+            f_uploader=lambda path: save_uploaded_file(form.pkgs.data, path),
             orig_filename=secure_filename(form.pkgs.data.filename),
             **options,
         )

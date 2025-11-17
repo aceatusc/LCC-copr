@@ -16,8 +16,9 @@ from flask_whooshee import Whooshee
 from openid_teams.teams import TeamsResponse
 
 from coprs.redis_session import RedisSessionInterface
+from coprs.request import StorageRequest
 
-app = flask.Flask(__name__)
+app = flask.Flask(__name__, request_class=StorageRequest)
 if "COPRS_ENVIRON_PRODUCTION" in os.environ:
     app.config.from_object("coprs.config.ProductionConfig")
 elif "COPRS_ENVIRON_UNITTEST" in os.environ:

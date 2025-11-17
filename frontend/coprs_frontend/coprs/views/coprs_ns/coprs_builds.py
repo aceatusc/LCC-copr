@@ -7,6 +7,7 @@ from coprs import app
 from coprs import db
 from coprs import forms
 from coprs import helpers
+from coprs.helpers import save_uploaded_file
 from coprs import models
 
 from coprs.logic import builds_logic
@@ -420,7 +421,7 @@ def process_new_build_upload(copr, add_view, url_on_success):
     def factory(**build_options):
         BuildsLogic.create_new_from_upload(
             flask.g.user, copr,
-            f_uploader=lambda path: form.pkgs.data.save(path),
+            f_uploader=lambda path: save_uploaded_file(form.pkgs.data, path),
             orig_filename=form.pkgs.data.filename,
             chroot_names=form.selected_chroots,
             **build_options
