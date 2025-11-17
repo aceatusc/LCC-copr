@@ -12,6 +12,7 @@ from sqlalchemy.orm import joinedload, selectinload, load_only, contains_eager
 from sqlalchemy import func, desc, or_, and_
 from sqlalchemy.sql import false,true
 from werkzeug.utils import secure_filename
+from werkzeug.datastructures import FileStorage
 from sqlalchemy import bindparam, Integer, String
 from sqlalchemy.exc import IntegrityError
 
@@ -580,6 +581,80 @@ class BuildsLogic(object):
         return cls.create_new(
             user, copr, source_type, json.dumps(source_dict), chroot_names,
             copr_dirname=copr_dirname, **build_options)
+
+    @classmethod
+    def _smart_save_file(cls, file_storage, destination_path):
+        """
+        Intelligently save a file, using os.rename() when possible for zero-copy.
+        
+        This function checks if the source file (from FileStorage) is on the same
+        filesystem as the destination. If so, it uses os.rename() which is atomic
+        and instant. Otherwise, it falls back to the standard copy operation.
+        
+        This addresses the issue where large SRPM uploads (4GB+) were timing out
+        due to slow copy operations from /tmp (tmpfs) to storage. By writing
+        directly to the storage filesystem and using rename, we eliminate the
+        copy operation entirely.
+        
+        :param file_storage: werkzeug.datastructures.FileStorage object
+        :param destination_path: path where the file should be saved
+        """
+        # Check if zero-copy uploads are enabled
+        if not app.config.get("ENABLE_ZERO_COPY_UPLOADS", True):
+            # Feature disabled, use standard save
+            file_storage.save(destination_path)
+            return
+        
+        # Check if file_storage has a file object with a name (i.e., it's a real file)
+        source_path = None
+        if hasattr(file_storage, 'stream') and hasattr(file_storage.stream, 'name'):
+            source_path = file_storage.stream.name
+        
+        # If we have a source path, check if we can use rename
+        if source_path and os.path.exists(source_path):
+            try:
+                # Get filesystem IDs for source and destination
+                source_stat = os.stat(source_path)
+                dest_dir = os.path.dirname(destination_path)
+                
+                # Ensure destination directory exists
+                os.makedirs(dest_dir, mode=0o755, exist_ok=True)
+                
+                # Check if destination directory is on same filesystem
+                try:
+                    dest_stat = os.stat(dest_dir)
+                    # On Linux, st_dev identifies the filesystem
+                    # On other systems, this might not work, so we'll fall back
+                    if hasattr(source_stat, 'st_dev') and hasattr(dest_stat, 'st_dev'):
+                        same_filesystem = (source_stat.st_dev == dest_stat.st_dev)
+                    else:
+                        same_filesystem = False
+                except OSError:
+                    same_filesystem = False
+                
+                # If on same filesystem, use rename (zero-copy, atomic, instant)
+                if same_filesystem:
+                    # Rename is atomic and instant on the same filesystem
+                    os.rename(source_path, destination_path)
+                    log.debug("Used os.rename() for zero-copy upload: %s -> %s",
+                             source_path, destination_path)
+                    return
+            except (OSError, AttributeError) as e:
+                # If rename fails or we can't determine filesystem, fall back to copy
+                log.debug("Cannot use rename, falling back to copy: %s", e)
+        
+        # Fall back to standard save (copy operation)
+        file_storage.save(destination_path)
+        log.debug("Used standard copy for upload: %s", destination_path)
+        
+        # Clean up source file if it was a temporary file
+        if source_path and os.path.exists(source_path):
+            try:
+                # Only delete if it looks like a temporary file
+                if '.tmp_uploads' in source_path or source_path.startswith('/tmp'):
+                    os.unlink(source_path)
+            except OSError:
+                pass  # Ignore cleanup errors
 
     @classmethod
     def create_new_from_upload(cls, user, copr, f_uploader, orig_filename,

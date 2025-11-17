@@ -64,6 +64,14 @@ class Config(object):
 
     STORAGE_DIR = "/var/lib/copr/data/srpm_storage/"
 
+    # Enable zero-copy file uploads for large SRPM files
+    # When enabled, files are written directly to storage directory and
+    # moved using os.rename() instead of copied, eliminating the slow
+    # copy operation from /tmp (tmpfs) to storage that causes timeouts
+    # for large files (4GB+). Set to False to disable and use standard
+    # copy behavior.
+    ENABLE_ZERO_COPY_UPLOADS = True
+
     LAYOUT_OVERVIEW_HIDE_QUICK_ENABLE = False
 
     # We enable authentication against FAS by default.
